@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acortador Móvil Personalizado</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; padding: 20px; background: #0f172a; color: #f8fafc;
+      display: flex; flex-direction: column; align-items: center; min-height: 100vh;
+    }
+    .card {
+      width: 100%; max-width: 420px; background: #1e293b;
+      padding: 24px; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+    }
+    h1 { font-size: 1.3rem; margin-top: 0; text-align: center; color: #38bdf8; }
+    label { display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 6px; }
+    input {
+      width: 100%; padding: 14px; border-radius: 10px; border: 1px solid #334155;
+      background: #0f172a; color: #fff; font-size: 1rem; margin-bottom: 14px;
+    }
+    button {
+      width: 100%; padding: 14px; border: none; border-radius: 10px;
+      background: #2563eb; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    .result {
+      margin-top: 16px; padding: 14px; background: #0f172a; border-radius: 10px;
+      display: none; flex-direction: column; gap: 10px; border: 1px solid #38bdf8;
+    }
+    .short-url { color: #4ade80; font-weight: bold; word-break: break-all; font-size: 1.05rem; }
+    .copy-btn { background: #10b981; }
+    .error-msg {
+      margin-top: 12px; padding: 10px; border-radius: 8px; background: rgba(239, 68, 68, 0.15);
+      border: 1px solid #ef4444; color: #fca5a5; font-size: 0.88rem; display: none;
+    }
+    .history { margin-top: 24px; width: 100%; max-width: 420px; }
+    .history h2 { font-size: 0.95rem; color: #94a3b8; margin-bottom: 8px; }
+    .hist-item {
+      background: #1e293b; padding: 10px 14px; border-radius: 10px; margin-bottom: 8px;
+      display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem;
+    }
+    .hist-item span { color: #38bdf8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70%; }
+    .hist-item button { width: auto; padding: 6px 12px; font-size: 0.8rem; background: #334155; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Acortador Personalizado</h1>
+    
+    <label for="longUrl">Enlace original</label>
+    <input type="url" id="longUrl" placeholder="https://wa.me/..." required />
+
+    <label for="customAlias">Nombre personalizado (opcional)</label>
+    <input type="text" id="customAlias" placeholder="Ej: oferta_julio (mín. 5 letras/números)" maxlength="30" />
+
+    <button id="btnAcortar" onclick="acortar()">Acortar enlace</button>
+
+    <div class="error-msg" id="errorBox"></div>
+
+    <div class="result" id="resultBox">
+      <div class="short-url" id="shortUrlText"></div>
+      <button class="copy-btn" onclick="copiar()">Copiar enlace</button>
+    </div>
+  </div>
+
+  <div class="history" id="historySection">
+    <h2>Recientes en este teléfono</h2>
+    <div id="historyList"></div>
+  </div>
+
+  <script>
+    const historyList = document.getElementById('historyList');
+    const errorBox = document.getElementById('errorBox');
+    const resultBox = document.getElementById('resultBox');
+    const btnAcortar = document.getElementById('btnAcortar');
+    let historial = JSON.parse(localStorage.getItem('short_links_v2') || '[]');
+    renderHistorial();
+
+    function mostrarError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = 'block';
+      resultBox.style.display = 'none';
+    }
+
+    async function acortar() {
+      errorBox.style.display = 'none';
+      const urlInput = document.getElementById('longUrl').value.trim();
+      const aliasInput = document.getElementById('customAlias').value.trim();
+
+      if (!urlInput) return mostrarError('Pega un enlace válido primero.');
+
+      if (aliasInput && !/^[a-zA-Z0-9_]{5,30}$/.test(aliasInput)) {
+        return mostrarError('El nombre personalizado debe tener entre 5 y 30 caracteres (solo letras, números o guion bajo, sin espacios).');
+      }
+
+      btnAcortar.disabled = true;
+      btnAcortar.textContent = 'Generando...';
+
+      try {
+        const shortUrl = await acortarConIsGd(urlInput, aliasInput);
+
+        document.getElementById('shortUrlText').textContent = shortUrl;
+        resultBox.style.display = 'flex';
+
+        historial.unshift({ short: shortUrl, original: urlInput });
+        historial = historial.slice(0, 8);
+        localStorage.setItem('short_links_v2', JSON.stringify(historial));
+        renderHistorial();
+      } catch (err) {
+        mostrarError(err.message || 'No se pudo acortar el enlace. Verifica que empiece con https://');
+      } finally {
+        btnAcortar.disabled = false;
+        btnAcortar.textContent = 'Acortar enlace';
+      }
+    }
+
+    function acortarConIsGd(longUrl, alias) {
+      return new Promise((resolve, reject) => {
+        const callbackName = 'isgd_cb_' + Math.round(100000 * Math.random());
+        const script = document.createElement('script');
+
+        window[callbackName] = function(data) {
+          delete window[callbackName];
+          document.body.removeChild(script);
+          if (data.shorturl) {
+            resolve(data.shorturl);
+          } else if (data.errormessage) {
+            if (data.errorcode === 2) {
+              reject(new Error('Ese nombre personalizado ya está ocupado por otra persona. Prueba con otro.'));
+            } else {
+              reject(new Error(data.errormessage));
+            }
+          } else {
+            reject(new Error('Respuesta inesperada del servidor.'));
+          }
+        };
+
+        script.onerror = function() {
+          delete window[callbackName];
+          document.body.removeChild(script);
+          reject(new Error('Error de conexión al intentar acortar.'));
+        };
+
+        let apiUrl = `https://is.gd/create.php?format=json&callback=${callbackName}&url=${encodeURIComponent(longUrl)}`;
+        if (alias) {
+          apiUrl += `&shorturl=${encodeURIComponent(alias)}`;
+        }
+        script.src = apiUrl;
+        document.body.appendChild(script);
+      });
+    }
+
+    function copiar(texto) {
+      const url = texto || document.getElementById('shortUrlText').textContent;
+      navigator.clipboard.writeText(url);
+      alert('¡Enlace copiado al portapapeles!');
+    }
+
+    function renderHistorial() {
+      historyList.innerHTML = historial.map(item => `
+        <div class="hist-item">
+          <span>${item.short}</span>
+          <button onclick="copiar('${item.short}')">Copiar</button>
+        </div>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
